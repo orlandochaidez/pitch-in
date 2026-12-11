@@ -23,8 +23,20 @@ const d={id:crypto.randomUUID(),title,unit,place,category,parts,count,cents,dead
 await db.prepare('INSERT INTO offers(id,body) VALUES(?,?)').bind(d.id,JSON.stringify(d)).run();return send({id:d.id});}
 const row=await db.prepare('SELECT body,rev FROM offers WHERE id=?').bind(String(b.id)).first();if(!row)return send('Listing unavailable.',404);
 const d=JSON.parse(row.body);
-if(b.action!=='claim'||d.deadline<=Date.now()||!Array.isArray(b.slots)||!b.slots.length||b.slots.some(i=>!Number.isInteger(i)||i<0||i>=d.parts||d.owners[i]))return send('These shares are unavailable. Refresh and choose again.',409);
+const phase=d.phase||'open';
+if(b.action==='claim'){
+if(phase!=='open'||d.deadline<=Date.now()||!Array.isArray(b.slots)||!b.slots.length||b.slots.some(i=>!Number.isInteger(i)||i<0||i>=d.parts||d.owners[i]))return send('These shares are unavailable. Refresh and choose again.',409);
 b.slots.forEach(i=>d.owners[i]=token);
+}else if(b.action==='order'&&d.owners[0]===token&&phase==='open'&&d.owners.every(Boolean)){
+ d.phase='ordered';
+}else if(b.action==='ready'&&d.owners[0]===token&&phase==='ordered'){
+ d.phase='ready';
+}else if(b.action==='release'&&phase==='open'&&d.owners[0]!==token&&d.owners.includes(token)){
+ d.owners=d.owners.map(owner=>owner===token?'':owner);
+}else if(b.action==='collect'&&phase==='ready'&&d.owners.includes(token)){
+ d.collected=d.owners.map((owner,i)=>owner===token||Boolean(d.collected?.[i]));
+ if(d.collected.every(Boolean))d.phase='complete';
+}else{return send('This action is unavailable for this split.',409);}
 const r=await db.prepare('UPDATE offers SET body=?,rev=rev+1 WHERE id=? AND rev=?').bind(JSON.stringify(d),d.id,row.rev).run();return r.meta.changes?send(true):send('Someone just joined. Please try again.',409);
 }catch{return send('Could not save or load splits. Please retry.',503);}
 }};
